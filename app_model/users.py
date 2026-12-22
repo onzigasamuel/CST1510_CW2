@@ -1,61 +1,103 @@
-from app_model.db import get_connection
 
-def add_user(username, password):
-    connection = get_connection()
-    cursor = connection.cursor()
+import hashlib
+from pathlib import Path
 
-    cursor.execute(
-        "INSERT INTO users (username, password) VALUES (?, ?)",
-        (username, password)
+
+def generate_hash(password):
+    return hashlib.sha256(password.encode()).hexdigest()
+
+
+def is_valid_hash(password, password_hash):
+    return generate_hash(password) == password_hash
+
+
+def add_user(conn, username, password):
+    password_hash = generate_hash(password)
+
+    cur = conn.cursor()
+    cur.execute(
+        """INSERT INTO users (username, password, password_hash)
+           VALUES (?, ?, ?)""",
+        (username, "", password_hash)
     )
+    conn.commit()
 
-    connection.commit()
-    connection.close()
 
-def get_users():
-    connection = get_connection()
-    cursor = connection.cursor()
-
-    cursor.execute("SELECT * FROM users")
-    users = cursor.fetchall()
-
-    connection.close()
-    return users
-
-def find_user(username):
-    connection = get_connection()
-    cursor = connection.cursor()
-
-    cursor.execute(
-        "SELECT * FROM users WHERE username = ?",
+def get_user(conn, username):
+    cur = conn.cursor()
+    cur.execute(
+        """SELECT id, username, password_hash, role
+           FROM users WHERE username = ?""",
         (username,)
     )
+    return cur.fetchone()
 
-    user = cursor.fetchone()
-    connection.close()
 
-    return user
+def get_all_users(conn):
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM users")
+    return cur.fetchall()
 
-def update_username(old_username, new_username):
-    connection = get_connection()
-    cursor = connection.cursor()
 
-    cursor.execute(
-        "UPDATE users SET username = ? WHERE username = ?",
-        (new_username, old_username)
+def update_role(conn, username, role):
+    cur = conn.cursor()
+    cur.execute(
+        "UPDATE users SET role = ? WHERE username = ?",
+        (role, username)
     )
+    conn.commit()
 
-    connection.commit()
-    connection.close()
 
-def delete_user(username):
-    connection = get_connection()
-    cursor = connection.cursor()
-
-    cursor.execute(
+def delete_user(conn, username):
+    cur = conn.cursor()
+    cur.execute(
         "DELETE FROM users WHERE username = ?",
         (username,)
     )
+    conn.commit()
 
-    connection.commit()
-    connection.close()
+
+def register_user(conn, username, password):
+    if get_user(conn, username):
+        return False
+
+    add_user(conn, username, password)
+    return True
+
+
+def login_user(conn, username, password):
+    user = get_user(conn, username)
+
+    if user and is_valid_hash(password, user[2]):
+        return user
+
+    return None
+
+
+def migrate_users_file(conn, filepath):
+    filepath = Path(filepath)
+
+    if not filepath.exists():
+        return 0
+
+    moved = 0
+
+    with filepath.open("r", encoding="utf-8") as file:
+        for line in file:
+            line = line.strip()
+
+            if not line:
+                continue
+
+            parts = line.split(",")
+
+            if len(parts) >= 2:
+                username = parts[0].strip()
+                password = parts[1].strip()
+
+                if not get_user(conn, username):
+                    add_user(conn, username, password)
+                    moved += 1
+
+    conn.commit()
+    return moved
